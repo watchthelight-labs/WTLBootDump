@@ -24,7 +24,7 @@ Each file is flushed with `sync` as soon as it is written, so a hard reset after
 
 ## Where the output goes
 
-`/Users/Shared/bootdump/<boot time in UTC>/`, for example `/Users/Shared/bootdump/20261019-172313Z/`. The newest 10 boots are kept, older folders are deleted. The daemon's own output is in `/Users/Shared/bootdump/bootdump.out`.
+`/Users/Shared/bootdump/<boot time in UTC>/`, for example `/Users/Shared/bootdump/20261019-172313Z/`. The newest 10 boots are kept, older folders are deleted. The daemon's own output is in `/Users/Shared/bootdump/bootdump.out`. The daemon writes only when the output folder is owned by root, nobody else can write it, and the folder it sits in cannot be used to rename it: that folder belongs to root and is either sticky (like `/Users/Shared`) or not writable by others. A folder inside your home folder does not qualify, because you could rename the output folder there and put a link of your own in its place. If you point `BOOTDUMP_DIR` at a folder that holds other files, `install.sh` leaves its owner alone, the daemon does not write there, and its output goes to `/var/log/bootdump.out`: use an empty folder.
 
 To read a bad boot, start the next one normally (or from a recovery or older config) and open the folder of the bad boot's time. From Windows or Linux you need something that reads APFS.
 
@@ -38,13 +38,13 @@ sudo ./install.sh
 
 It copies `bootdump.sh` to `/Library/Application Support/bootdump/`, the LaunchDaemon to `/Library/LaunchDaemons/org.watchthelight.bootdump.plist`, and starts it once, which dumps the current boot. From then on it runs at every boot.
 
-Settings: copy `bootdump.conf.example` to `/Library/Application Support/bootdump/bootdump.conf` and edit it. The script runs as root and reads that file only when root owns it. To move the output folder, set `BOOTDUMP_DIR` there and run `sudo ./install.sh` again (it rewrites the daemon's log path).
+Settings: copy `bootdump.conf.example` to `/Library/Application Support/bootdump/bootdump.conf` and edit it. The script runs as root and reads that file only when root owns it and every folder above it, and nobody else can write them. To move the output folder, set `BOOTDUMP_DIR` there and run `sudo ./install.sh` again (it rewrites the daemon's log path).
 
-Remove: `sudo ./uninstall.sh`. The dumps stay where they are.
+Running `sudo ./install.sh` again is safe: it stops the loaded daemon and starts the new one. Remove: `sudo ./uninstall.sh`. The dumps stay where they are, and so does `bootdump.out` when install put it in the output folder; the one in `/var/log` is removed.
 
 ## Privacy
 
-The dumps describe your machine in detail. IORegistry output contains display and device serial numbers, PCI and USB ids, and depending on the classes you add, MAC addresses. `dmesg` and the unified log often have MAC addresses, Wi-Fi network names, IP addresses and user names. `/Users/Shared` is readable by every user on the Mac. Look through a dump before you attach it to an issue or a forum post, and cut what you do not want to share.
+The dumps describe your machine in detail. IORegistry output contains display and device serial numbers, PCI and USB ids, and depending on the classes you add, MAC addresses. `dmesg` and the unified log often have MAC addresses, Wi-Fi network names, IP addresses and user names. The dumps are written with mode 600 in folders of mode 700, so only root can read them (open them with `sudo`); `install.sh` also sets the output folder to 700 when you install or upgrade, but only when it makes the folder or the folder is empty or holds nothing but boot dumps. A folder that holds other files (a home folder, a shared disk) is left as it is, with a warning; use an empty folder for `BOOTDUMP_DIR`. Look through a dump before you attach it to an issue or a forum post, and cut what you do not want to share.
 
 ## Status
 
