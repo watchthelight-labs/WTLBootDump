@@ -23,7 +23,7 @@ new_env() {
   chmod 755 "$R/Library/Application Support/bootdump"
   make_stubs
   export PATH="$T/bin:$ORIGPATH" GUARD_ROOT=$R GUARD_TRUST_UID=$(id -u) BOOTDUMP_DIR=$OUT BOOTDUMP_TIMES=0 STUB_CALLS=$CALLS STUB_T=$T
-  unset BOOTDUMP_KEEP BOOTDUMP_LOG_PREDICATE BOOTDUMP_CONF STUB_ROOT_ID
+  unset BOOTDUMP_KEEP BOOTDUMP_LOG_PREDICATE BOOTDUMP_CONF STUB_ROOT_ID STUB_HANG STUB_HANG_INFO STUB_HANG_DMESG STUB_HANG_LOG BOOTDUMP_IOREG_CLASSES BOOTDUMP_IOREG_NAMES BOOTDUMP_CMD_TIMEOUT BOOTDUMP_LOG_TIMEOUT
   : > "$T/dmesgn"
 }
 make_stubs() {
@@ -31,7 +31,7 @@ make_stubs() {
   w() { cat > "$b/$1"; chmod 755 "$b/$1"; }
   w sysctl <<'X'
 #!/bin/bash
-case "$*" in *kern.boottime*) echo "{ sec = 1000, usec = 5 } Thu Jan  1 00:16:40 1970" ;; *kern.bootargs*) echo "-v" ;; debug*) echo "debug.nvrm = 1" ;; esac
+case "$*" in *kern.boottime*) echo "{ sec = 1000, usec = 5 } Thu Jan  1 00:16:40 1970" ;; *kern.bootargs*) [ -z "${STUB_HANG_INFO:-}" ] || sleep "$STUB_HANG_INFO"; echo "-v" ;; debug*) echo "debug.nvrm = 1" ;; esac
 X
   w date <<'X'
 #!/bin/bash
@@ -41,16 +41,26 @@ exec /bin/date "$@"
 X
   w dmesg <<'X'
 #!/bin/bash
+[ -z "${STUB_HANG_DMESG:-}" ] || sleep "$STUB_HANG_DMESG"
 n=$(( $(cat "$STUB_T/dmesgn") + 1 )); echo "$n" > "$STUB_T/dmesgn"; echo "dmesg run $n"
 X
-  for c in sw_vers csrutil ioreg pgrep sync; do w $c <<'X'
+  # sw_vers, csrutil and pgrep can be made to hang with STUB_HANG_INFO=<seconds>
+  for c in sw_vers csrutil pgrep sync; do w $c <<'X'
 #!/bin/bash
+[ -z "${STUB_HANG_INFO:-}" ] || sleep "$STUB_HANG_INFO"
 echo stub
 X
   done
+  # ioreg, dmesg and log can be made to hang with STUB_HANG=<seconds>
+  w ioreg <<'X'
+#!/bin/bash
+[ -z "${STUB_HANG:-}" ] || sleep "$STUB_HANG"
+echo stub
+X
   w log <<'X'
 #!/bin/bash
 { echo log; for a; do printf 'ARG<<%s>>\n' "$a"; done; } >> "$STUB_T/log.args"
+[ -z "${STUB_HANG_LOG:-}" ] || sleep "$STUB_HANG_LOG"
 X
   w id <<'X'
 #!/bin/bash
@@ -186,6 +196,30 @@ check "config writable by others: says so" has "$T/out.txt" "ignoring"
 new_env; printf 'touch "%s/pwned"\n' "$T" > "$R/Library/Application Support/bootdump/bootdump.conf"; chmod 777 "$R/Library/Application Support/bootdump"
 run
 check "config in a folder writable by others: not run" [ ! -e "$T/pwned" ]
+
+echo "== a command that hangs does not stop the later snapshots"
+new_env; export BOOTDUMP_CMD_TIMEOUT=1 BOOTDUMP_LOG_TIMEOUT=1 BOOTDUMP_IOREG_CLASSES=NVRM BOOTDUMP_IOREG_NAMES=
+START=$(date +%s); STUB_HANG=8 STUB_HANG_DMESG=8 STUB_HANG_LOG=8 run; END=$(date +%s)
+check "hung ioreg, dmesg and log: the run ends within a bounded time" [ $((END - START)) -lt 7 ]
+check "hung commands: the sysctl and window server files are still written" [ -f "$OUT/$D/ws-0.txt" ] && [ -f "$OUT/$D/sysctl-debug-0.txt" ]
+check "hung commands: the log query was started" [ -f "$T/log.args" ]
+check "hung commands: a skipped command is noted" has "$OUT/$D/dmesg-0.txt" "time limit"
+unset BOOTDUMP_CMD_TIMEOUT BOOTDUMP_LOG_TIMEOUT BOOTDUMP_IOREG_CLASSES BOOTDUMP_IOREG_NAMES
+new_env; export BOOTDUMP_CMD_TIMEOUT=5
+run
+check "quick commands: no time limit note" nothas "$OUT/$D/dmesg-0.txt" "time limit"
+unset BOOTDUMP_CMD_TIMEOUT
+
+echo "== the info commands and pgrep run under the time limit too"
+new_env; export BOOTDUMP_CMD_TIMEOUT=1 BOOTDUMP_IOREG_CLASSES=NVRM BOOTDUMP_IOREG_NAMES=
+START=$(date +%s); STUB_HANG_INFO=8 run; END=$(date +%s)
+check "hung sw_vers, sysctl, csrutil and pgrep: the run ends within a bounded time" [ $((END - START)) -lt 12 ]
+check "hung info commands: the later snapshots are still written" [ -f "$OUT/$D/dmesg-0.txt" ] && [ -f "$OUT/$D/ws-0.txt" ]
+check "hung info commands: the notes are in 00-info.txt" has "$OUT/$D/00-info.txt" "sw_vers was killed" && has "$OUT/$D/00-info.txt" "csrutil was killed"
+check "hung pgrep: noted in its file" has "$OUT/$D/ws-0.txt" "pgrep was killed"
+unset BOOTDUMP_CMD_TIMEOUT BOOTDUMP_IOREG_CLASSES BOOTDUMP_IOREG_NAMES
+new_env; run
+check "quick info commands: 00-info.txt has their output and no note" has "$OUT/$D/00-info.txt" "stub" && nothas "$OUT/$D/00-info.txt" "time limit"
 
 echo "== a second run in the same boot keeps the first snapshots"
 new_env; run; first=$(cat "$OUT/$D/dmesg-0.txt"); run

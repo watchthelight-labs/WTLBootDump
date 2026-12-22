@@ -4,6 +4,9 @@
 
 # Where the dumps go, one folder per boot named after the boot time (UTC).
 BOOTDUMP_DIR=/Users/Shared/bootdump
+# Seconds any one command may take before it is killed (the log query has its own limit).
+#BOOTDUMP_CMD_TIMEOUT=20
+#BOOTDUMP_LOG_TIMEOUT=120
 # Boots to keep.
 BOOTDUMP_KEEP=10
 # Seconds after boot for each snapshot.

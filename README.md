@@ -18,6 +18,8 @@ At 20, 60, 180 and 300 seconds after boot (20 because the 128 KiB kernel message
 | `sysctl-debug-<t>.txt` | the `sysctl debug` lines matching `BOOTDUMP_SYSCTL_GREP` (default `nv`) |
 | `ws-<t>.txt` | whether WindowServer is running (`pgrep -lf WindowServer`) |
 
+Every command has a time limit (`BOOTDUMP_CMD_TIMEOUT`, default 20 s; `BOOTDUMP_LOG_TIMEOUT`, default 120 s for the log query). One that hangs is killed and a line at the end of its file says so, so a wedged driver does not stop the snapshots after it. This holds for every command, the ones in `00-info.txt` and `pgrep` included.
+
 Once per boot it also writes `00-info.txt` (boot time, `sw_vers`, `uname -a`, boot-args, SIP status) at the start and `log.txt` (`log show --last boot` with `BOOTDUMP_LOG_PREDICATE`) after the last snapshot.
 
 Each file is flushed with `sync` as soon as it is written, so a hard reset after the 60 s snapshot still leaves the 20 and 60 s files on disk.

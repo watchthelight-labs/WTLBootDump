@@ -58,7 +58,28 @@ CLASSES=${BOOTDUMP_IOREG_CLASSES-NVRM NVRMDisplay IOFramebuffer}
 NAMES=${BOOTDUMP_IOREG_NAMES-GFX0}
 SYSCTL=${BOOTDUMP_SYSCTL_GREP-nv}
 PRED=${BOOTDUMP_LOG_PREDICATE-'sender CONTAINS[c] "NV" OR eventMessage CONTAINS "NVRM"'}
-BOOT=$(sysctl -n kern.boottime | sed -E 's/^\{ sec = ([0-9]+),.*/\1/')
+CMDT=${BOOTDUMP_CMD_TIMEOUT:-20}; case $CMDT in ''|*[!0-9]*) CMDT=20 ;; esac     # seconds any one command may take
+LOGT=${BOOTDUMP_LOG_TIMEOUT:-120}; case $LOGT in ''|*[!0-9]*) LOGT=120 ;; esac  # the log query is slower
+# run_t SECS cmd args...: run under a time limit (macOS has no timeout command); 124 when it was killed. A driver that
+# hangs a command must not stop the snapshots after it. The output goes to a file, never into a pipe the child could hold.
+run_t() {
+  local t=$1 p n=0; shift
+  "$@" </dev/null & p=$!
+  while kill -0 "$p" 2>/dev/null; do
+    [ "$n" -lt $((t * 5)) ] || { kill -9 "$p" 2>/dev/null; return 124; }
+    sleep 0.2; n=$((n + 1))
+  done
+  wait "$p"
+}
+# dump FILE SECS cmd args...: the output (and errors) of the command into FILE, with a line at the end when it was killed
+dump() {
+  local f=$1 t=$2; shift 2
+  run_t "$t" "$@" > "$f" 2>&1
+  [ $? != 124 ] || echo "bootdump: $1 was killed after ${t}s (time limit)" >> "$f"
+  return 0
+}
+BOOT=$(run_t "$CMDT" sysctl -n kern.boottime | sed -E 's/^\{ sec = ([0-9]+),.*/\1/')
+case $BOOT in ''|*[!0-9]*) echo "bootdump: cannot read the boot time" >&2; exit 1 ;; esac
 D="$OUT/$(date -u -r "$BOOT" +%Y%m%d-%H%M%SZ)"
 # root writes only into folders that root owns and others cannot write to, so a link or a swapped name in a folder a user
 # owns cannot redirect it. The output folder is made when it is missing; its parent must not let a user rename it either
@@ -67,19 +88,26 @@ D="$OUT/$(date -u -r "$BOOT" +%Y%m%d-%H%M%SZ)"
 own_ok "$OUT" && parent_ok "$OUT" || { echo "bootdump: not writing: $OUT is a link, or is not owned by root, or can be written by others (or its parent can be changed by others)" >&2; exit 1; }
 mkdir -p "$D" || exit 1
 own_ok "$D" || { echo "bootdump: not writing: $D is a link or not owned by root, or can be written by others" >&2; exit 1; }
-{ echo "boot $(date -u -r "$BOOT")"; sw_vers; uname -a; sysctl -n kern.bootargs; csrutil status 2>&1; } > "$D/00-info.txt"
+# info CMD...: a line of 00-info.txt, under the time limit like every other command
+info() {
+  run_t "$CMDT" "$@" >> "$D/00-info.txt" 2>&1
+  [ $? != 124 ] || echo "bootdump: $1 was killed after ${CMDT}s (time limit)" >> "$D/00-info.txt"
+  return 0
+}
+echo "boot $(date -u -r "$BOOT")" > "$D/00-info.txt"
+info sw_vers; info uname -a; info sysctl -n kern.bootargs; info csrutil status
 for t in $TIMES; do
   [ ! -e "$D/dmesg-$t.txt" ] || continue   # this snapshot was taken already (the daemon ran twice in this boot)
   now=$(date +%s); wait=$((BOOT + t - now)); [ "$wait" -gt 0 ] && sleep "$wait"
-  dmesg > "$D/dmesg-$t.txt" 2>&1
-  for c in $CLASSES; do ioreg -l -w0 -r -c "$c" > "$D/ioreg-$(echo "$c" | tr '[:upper:]' '[:lower:]')-$t.txt" 2>&1; done
-  for n in $NAMES; do ioreg -l -w0 -r -n "$n" > "$D/ioreg-$(echo "$n" | tr '[:upper:]' '[:lower:]')-$t.txt" 2>&1; done
-  [ -n "$SYSCTL" ] && sysctl debug 2>/dev/null | grep -i "$SYSCTL" > "$D/sysctl-debug-$t.txt"
-  pgrep -lf WindowServer > "$D/ws-$t.txt" 2>&1
-  sync
+  dump "$D/dmesg-$t.txt" "$CMDT" dmesg
+  for c in $CLASSES; do dump "$D/ioreg-$(echo "$c" | tr '[:upper:]' '[:lower:]')-$t.txt" "$CMDT" ioreg -l -w0 -r -c "$c"; done
+  for n in $NAMES; do dump "$D/ioreg-$(echo "$n" | tr '[:upper:]' '[:lower:]')-$t.txt" "$CMDT" ioreg -l -w0 -r -n "$n"; done
+  if [ -n "$SYSCTL" ]; then dump "$D/.sysctl-$t.tmp" "$CMDT" sysctl debug; grep -i "$SYSCTL" "$D/.sysctl-$t.tmp" > "$D/sysctl-debug-$t.txt"; rm -f "$D/.sysctl-$t.tmp"; fi
+  dump "$D/ws-$t.txt" "$CMDT" pgrep -lf WindowServer
+  run_t "$CMDT" sync
 done
-[ -n "$PRED" ] && log show --last boot --style compact --predicate "$PRED" > "$D/log.txt" 2>&1
-sync
+[ -n "$PRED" ] && dump "$D/log.txt" "$LOGT" log show --last boot --style compact --predicate "$PRED"
+run_t "$CMDT" sync
 # only the folders this script makes (<date>-<time>Z), never anything else that sits in the output folder
 # (a link, or anything that is not a folder, is left alone)
 ls -1dt "$OUT"/*/ 2>/dev/null | grep -E '/[0-9]{8}-[0-9]{6}Z/?$' | tail -n +$((KEEP + 1)) | while read -r old; do
