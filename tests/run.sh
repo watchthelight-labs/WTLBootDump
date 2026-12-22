@@ -148,6 +148,8 @@ pk() { # MODE TRUST_UID [link]: accept or refuse for a folder x inside a parent 
   rm -r "$BASE/pk" 2>/dev/null; mkdir -p "$BASE/pk/real/x"; chmod "$1" "$BASE/pk/real"
   d=$BASE/pk/real/x
   if [ "${3:-}" = link ]; then ln -s "$BASE/pk/real" "$BASE/pk/lnk"; d=$BASE/pk/lnk/x; fi
+  if [ "${3:-}" = slash ]; then d=$d/; fi
+  if [ "${3:-}" = slashes ]; then d=$d//; fi
   ( ROOTDIR=$BASE/none; GUARD_TRUST_UID=$2; eval "$(sed -n '/^# --- trust checks ---/,/^# --- end trust checks ---/p' "$HERE/bootdump.sh")"; type parent_ok >/dev/null 2>&1 || eval "$(sed -n '/^parent_ok() {/,/^}/p' "$HERE/bootdump.sh")"; parent_ok "$d" && echo accept || echo refuse )
 }
 UIDN=$(id -u)
@@ -158,6 +160,9 @@ check "parent: 775: refused" [ "$(pk 775 "$UIDN")" = refuse ]
 check "parent: owned by somebody else, 755 (a user's home folder): refused" [ "$(pk 755 99999)" = refuse ]
 check "parent: owned by somebody else, sticky 1777: refused" [ "$(pk 1777 99999)" = refuse ]
 check "parent: a link: refused" [ "$(pk 755 "$UIDN" link)" = refuse ]
+check "parent: 777 without sticky, name with a trailing slash: refused" [ "$(pk 777 "$UIDN" slash)" = refuse ]
+check "parent: 777 without sticky, name with two trailing slashes: refused" [ "$(pk 777 "$UIDN" slashes)" = refuse ]
+check "parent: 755 owned by root, name with a trailing slash: accepted" [ "$(pk 755 "$UIDN" slash)" = accept ]
 new_env; chmod 777 "$T"
 run
 check "output folder in a 777 folder: nothing written" [ ! -e "$OUT/$D" ] && [ "$RC" != 0 ] && has "$T/out.txt" "not writing"
